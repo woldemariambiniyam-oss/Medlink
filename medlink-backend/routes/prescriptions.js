@@ -9,6 +9,7 @@ const {
   cancelPrescription,
   searchMedicines,
   getPharmacyInventory,
+  getPrescriptionPDF,
 } = require('../controllers/prescriptionController');
 const { authenticateToken, authorizeRoles } = require('../middleware/authMiddleware');
 
@@ -85,5 +86,10 @@ router.get('/inventory/:pharmacyId', [
   param('pharmacyId').isMongoId().withMessage('Invalid pharmacy ID'),
   query('medicineId').optional().isMongoId().withMessage('Invalid medicine ID'),
 ], getPharmacyInventory);
+
+// GET /api/prescriptions/:id/pdf - Get prescription PDF
+router.get('/:id/pdf', [
+  param('id').isMongoId().withMessage('Invalid prescription ID'),
+], getPrescriptionPDF);
 
 module.exports = router;

@@ -166,5 +166,12 @@ doctorSchema.index({ 'practice.address.city': 1 });
 doctorSchema.index({ 'practice.address.coordinates': '2dsphere' });
 doctorSchema.index({ licenseNumber: 1 });
 doctorSchema.index({ rating: -1 });
+// Text index for full-text search
+doctorSchema.index({ 
+  'profile.firstName': 'text', 
+  'profile.lastName': 'text', 
+  bio: 'text',
+  'qualifications.degree': 'text'
+});
 
 module.exports = User.discriminator('Doctor', doctorSchema);

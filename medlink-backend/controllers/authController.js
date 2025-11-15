@@ -41,11 +41,12 @@ const register = async (req, res) => {
       });
     }
 
-    // Create user
+    // Create user - auto-verify for development
     const user = new User({
       email,
       password,
       role,
+      isVerified: true, // Auto-verify users (bypass email verification)
       profile: {
         firstName,
         lastName,
@@ -56,27 +57,27 @@ const register = async (req, res) => {
 
     await user.save();
 
-    // Generate verification token
-    const verificationToken = crypto.randomBytes(32).toString('hex');
-    const tokenDoc = new VerificationToken({
-      userId: user._id,
-      token: verificationToken,
-      type: 'email_verification',
-      expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000), // 24 hours
-    });
+    // Skip email verification for development
+    // Generate verification token (optional, for future use)
+    // const verificationToken = crypto.randomBytes(32).toString('hex');
+    // const tokenDoc = new VerificationToken({
+    //   userId: user._id,
+    //   token: verificationToken,
+    //   type: 'email_verification',
+    //   expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000), // 24 hours
+    // });
+    // await tokenDoc.save();
 
-    await tokenDoc.save();
-
-    // Send verification email
-    try {
-      await sendVerificationEmail(user.email, verificationToken);
-    } catch (emailError) {
-      console.error('Email sending failed:', emailError);
-    }
+    // Send verification email (skipped for development)
+    // try {
+    //   await sendVerificationEmail(user.email, verificationToken);
+    // } catch (emailError) {
+    //   console.error('Email sending failed:', emailError);
+    // }
 
     res.status(201).json({
       success: true,
-      message: 'User registered successfully. Please check your email for verification.',
+      message: 'User registered successfully. You can now log in.',
       userId: user._id,
     });
   } catch (error) {
@@ -128,12 +129,10 @@ const login = async (req, res) => {
       });
     }
 
-    // Check if email is verified
+    // Auto-verify user if not already verified (bypass email verification)
     if (!user.isVerified) {
-      return res.status(401).json({
-        success: false,
-        message: 'Please verify your email before logging in',
-      });
+      user.isVerified = true;
+      await user.save();
     }
 
     // Generate tokens

@@ -1,14 +1,21 @@
 const express = require('express');
 const { body, param, query } = require('express-validator');
 const {
+  registerPharmacy,
   searchPharmacies,
   getPharmacyProfile,
+  updatePharmacyProfile,
+  verifyPharmacy,
   createPharmacyOrder,
+  createOrderFromPrescription,
   getPatientOrders,
   getPharmacyOrders,
   updateOrderStatus,
+  cancelOrder,
   getPharmacyInventory,
   updateInventory,
+  getInventoryAlerts,
+  addMedicineToCatalog,
 } = require('../controllers/pharmacyController');
 const { authenticateToken, authorizeRoles } = require('../middleware/authMiddleware');
 
@@ -31,9 +38,32 @@ router.get('/search', [
 // Authentication required for these routes
 router.use(authenticateToken);
 
+// Pharmacy registration (pharmacy role only)
+const registerPharmacyValidation = [
+  body('businessName').notEmpty().withMessage('Business name is required'),
+  body('licenseNumber').notEmpty().withMessage('License number is required'),
+  body('address.street').notEmpty().withMessage('Street address is required'),
+  body('address.city').notEmpty().withMessage('City is required'),
+  body('address.coordinates.latitude').isFloat({ min: -90, max: 90 }).withMessage('Invalid latitude'),
+  body('address.coordinates.longitude').isFloat({ min: -180, max: 180 }).withMessage('Invalid longitude'),
+  body('businessPhone').notEmpty().withMessage('Business phone is required'),
+];
+router.post('/register', authorizeRoles('pharmacy'), registerPharmacyValidation, registerPharmacy);
+
 router.get('/:id', [
   param('id').isMongoId().withMessage('Invalid pharmacy ID'),
 ], getPharmacyProfile);
+
+// Update pharmacy profile
+router.put('/:id', [
+  param('id').isMongoId().withMessage('Invalid pharmacy ID'),
+], updatePharmacyProfile);
+
+// Verify pharmacy (admin only)
+router.post('/:id/verify', [
+  param('id').isMongoId().withMessage('Invalid pharmacy ID'),
+  body('verified').isBoolean().withMessage('Verified must be boolean'),
+], authorizeRoles('admin'), verifyPharmacy);
 
 // Pharmacy order routes
 const createOrderValidation = [
@@ -50,6 +80,13 @@ const createOrderValidation = [
   body('prescriptionId').optional().isMongoId().withMessage('Invalid prescription ID'),
 ];
 router.post('/orders', createOrderValidation, createPharmacyOrder);
+
+// Create order from prescription
+router.post('/orders/from-prescription', [
+  body('pharmacyId').isMongoId().withMessage('Invalid pharmacy ID'),
+  body('prescriptionId').isMongoId().withMessage('Invalid prescription ID'),
+  body('deliveryOption').isIn(['delivery', 'pickup']).withMessage('Invalid delivery option'),
+], createOrderFromPrescription);
 
 // Patient order routes
 router.get('/orders/my-orders', [
@@ -82,6 +119,12 @@ const updateOrderValidation = [
 ];
 router.put('/orders/:id/status', updateOrderValidation, updateOrderStatus);
 
+// Cancel order
+router.post('/orders/:id/cancel', [
+  param('id').isMongoId().withMessage('Invalid order ID'),
+  body('reason').optional().isLength({ max: 500 }).withMessage('Reason too long'),
+], cancelOrder);
+
 // Inventory management routes
 router.get('/:pharmacyId/inventory', [
   param('pharmacyId').isMongoId().withMessage('Invalid pharmacy ID'),
@@ -96,5 +139,26 @@ const updateInventoryValidation = [
   body('price').optional().isFloat({ min: 0 }).withMessage('Price must be non-negative'),
 ];
 router.put('/:pharmacyId/inventory', updateInventoryValidation, updateInventory);
+
+// Get inventory alerts
+router.get('/:pharmacyId/inventory/alerts', [
+  param('pharmacyId').isMongoId().withMessage('Invalid pharmacy ID'),
+], getInventoryAlerts);
+
+// Add medicine to catalog
+router.post('/medicines', [
+  body('name').notEmpty().withMessage('Medicine name is required'),
+  body('genericName').notEmpty().withMessage('Generic name is required'),
+  body('category').isIn([
+    'analgesics', 'antibiotics', 'antivirals', 'antifungals', 'antihypertensives',
+    'antidiabetics', 'cardiovascular', 'respiratory', 'gastrointestinal', 'neurological',
+    'psychiatric', 'hormonal', 'vitamins_supplements', 'vaccines', 'topical', 'other'
+  ]).withMessage('Invalid category'),
+  body('dosageForm').isIn([
+    'tablet', 'capsule', 'syrup', 'injection', 'cream', 'ointment', 'drops', 'inhaler', 'patch', 'powder', 'other'
+  ]).withMessage('Invalid dosage form'),
+  body('strength').notEmpty().withMessage('Strength is required'),
+  body('manufacturer').notEmpty().withMessage('Manufacturer is required'),
+], addMedicineToCatalog);
 
 module.exports = router;

@@ -1,9 +1,12 @@
 const Prescription = require('../models/Prescription');
 const Medicine = require('../models/Medicine');
 const PharmacyInventory = require('../models/PharmacyInventory');
+const Doctor = require('../models/Doctor');
+const Patient = require('../models/Patient');
 const { sendVerificationEmail } = require('../utils/emailService');
 const { uploadToS3 } = require('../utils/fileUpload');
 const PDFDocument = require('pdfkit');
+const crypto = require('crypto');
 
 // Create prescription
 const createPrescription = async (req, res) => {
@@ -21,6 +24,10 @@ const createPrescription = async (req, res) => {
       }
     }
 
+    // Generate digital signature (simplified - in production use proper signing)
+    const signatureData = `${doctorId}-${patientId}-${Date.now()}-${JSON.stringify(medications)}`;
+    const digitalSignature = crypto.createHash('sha256').update(signatureData).digest('hex');
+
     const prescription = new Prescription({
       doctorId,
       patientId,
@@ -28,6 +35,7 @@ const createPrescription = async (req, res) => {
       instructions,
       expiryDate: new Date(expiryDate),
       status: 'active',
+      digitalSignature,
       createdBy: req.user._id,
     });
 
@@ -359,6 +367,52 @@ const getPharmacyInventory = async (req, res) => {
   }
 };
 
+// Get prescription PDF
+const getPrescriptionPDF = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const prescription = await Prescription.findById(id)
+      .populate('doctorId', 'profile.firstName profile.lastName licenseNumber')
+      .populate('patientId', 'profile.firstName profile.lastName');
+
+    if (!prescription) {
+      return res.status(404).json({
+        success: false,
+        message: 'Prescription not found',
+      });
+    }
+
+    // Check authorization
+    const isAuthorized = (
+      prescription.doctorId._id.toString() === req.user._id.toString() ||
+      prescription.patientId._id.toString() === req.user._id.toString() ||
+      req.user.role === 'pharmacy' ||
+      req.user.role === 'admin'
+    );
+
+    if (!isAuthorized) {
+      return res.status(403).json({
+        success: false,
+        message: 'Not authorized to view this prescription',
+      });
+    }
+
+    // Generate PDF on the fly
+    const pdfBuffer = await generatePrescriptionPDF(prescription);
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename=prescription-${id}.pdf`);
+    res.send(pdfBuffer);
+  } catch (error) {
+    console.error('Get prescription PDF error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Server error',
+    });
+  }
+};
+
 // Helper function to generate PDF
 const generatePrescriptionPDF = async (prescription) => {
   return new Promise(async (resolve, reject) => {
@@ -408,6 +462,12 @@ const generatePrescriptionPDF = async (prescription) => {
         doc.fontSize(12).text(prescription.instructions);
       }
 
+      // Digital signature
+      if (prescription.digitalSignature) {
+        doc.moveDown();
+        doc.fontSize(10).text(`Digital Signature: ${prescription.digitalSignature.substring(0, 32)}...`, { align: 'center' });
+      }
+
       doc.end();
     } catch (error) {
       reject(error);
@@ -424,4 +484,5 @@ module.exports = {
   cancelPrescription,
   searchMedicines,
   getPharmacyInventory,
+  getPrescriptionPDF,
 };

@@ -26,7 +26,7 @@ const registerValidation = [
     .withMessage('Invalid role'),
   body('firstName').notEmpty().withMessage('First name is required'),
   body('lastName').notEmpty().withMessage('Last name is required'),
-  body('phone').optional().isMobilePhone().withMessage('Valid phone number is required'),
+  body('phone').optional(),
 ];
 
 // Login validation

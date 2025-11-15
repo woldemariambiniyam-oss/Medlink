@@ -3,6 +3,7 @@ const Doctor = require('../models/Doctor');
 const Patient = require('../models/Patient');
 const { sendAppointmentReminder } = require('../utils/emailService');
 const { authorizeRoles } = require('../middleware/authMiddleware');
+const { getIo } = require('../socket');
 
 // Get doctor availability
 const getAvailability = async (req, res) => {
@@ -57,8 +58,28 @@ const bookAppointment = async (req, res) => {
     const { patientId, doctorId, date, time, duration, type, notes } = req.body;
 
     // Check if slot is available
-    const availability = await getAvailability({ params: { doctorId }, query: { date } });
-    const isAvailable = availability.data.availableSlots.some(slot => slot.time === time && slot.duration >= duration);
+    const doctor = await Doctor.findById(doctorId).select('availability');
+    if (!doctor) {
+      return res.status(404).json({
+        success: false,
+        message: 'Doctor not found',
+      });
+    }
+
+    const startDate = new Date(date);
+    startDate.setHours(0, 0, 0, 0);
+    const endDate = new Date(startDate);
+    endDate.setDate(endDate.getDate() + 1);
+
+    const existingAppointments = await Appointment.find({
+      doctorId,
+      date: { $gte: startDate, $lt: endDate },
+      status: { $in: ['pending', 'confirmed'] },
+    }).select('time duration');
+
+    const availableSlots = calculateAvailableSlots(doctor.availability, existingAppointments, startDate);
+    const isAvailable = availableSlots.some(slot => slot.time === time && (slot.duration >= (duration || 30)));
+    
     if (!isAvailable) {
       return res.status(400).json({
         success: false,
@@ -81,16 +102,33 @@ const bookAppointment = async (req, res) => {
     await appointment.save();
 
     // Emit real-time update via Socket.io
-    req.io.emit('appointmentBooked', {
-      appointmentId: appointment._id,
-      doctorId,
-      patientId,
-    });
+    try {
+      const io = getIo();
+      io.to(doctorId.toString()).emit('appointmentBooked', {
+        appointmentId: appointment._id,
+        doctorId,
+        patientId,
+        date,
+        time,
+        type,
+      });
+      io.to(patientId.toString()).emit('appointmentBooked', {
+        appointmentId: appointment._id,
+        doctorId,
+        patientId,
+        date,
+        time,
+        type,
+      });
+    } catch (socketError) {
+      console.error('Socket.io error:', socketError);
+      // Continue even if socket fails
+    }
 
     // Send reminder email
-    const doctor = await Doctor.findById(doctorId).select('profile.firstName profile.lastName');
+    const doctorInfo = await Doctor.findById(doctorId).select('profile.firstName profile.lastName');
     const appointmentDetails = {
-      doctorName: `${doctor.profile.firstName} ${doctor.profile.lastName}`,
+      doctorName: `${doctorInfo.profile.firstName} ${doctorInfo.profile.lastName}`,
       date: date,
       time,
       type,
@@ -136,8 +174,29 @@ const rescheduleAppointment = async (req, res) => {
     }
 
     // Check new slot availability
-    const availability = await getAvailability({ params: { doctorId: appointment.doctorId }, query: { date } });
-    const isAvailable = availability.data.availableSlots.some(slot => slot.time === time && slot.duration >= duration);
+    const doctor = await Doctor.findById(appointment.doctorId).select('availability');
+    if (!doctor) {
+      return res.status(404).json({
+        success: false,
+        message: 'Doctor not found',
+      });
+    }
+
+    const startDate = new Date(date);
+    startDate.setHours(0, 0, 0, 0);
+    const endDate = new Date(startDate);
+    endDate.setDate(endDate.getDate() + 1);
+
+    const existingAppointments = await Appointment.find({
+      doctorId: appointment.doctorId,
+      date: { $gte: startDate, $lt: endDate },
+      status: { $in: ['pending', 'confirmed'] },
+      _id: { $ne: id }, // Exclude current appointment
+    }).select('time duration');
+
+    const availableSlots = calculateAvailableSlots(doctor.availability, existingAppointments, startDate);
+    const isAvailable = availableSlots.some(slot => slot.time === time && (slot.duration >= (duration || appointment.duration)));
+    
     if (!isAvailable) {
       return res.status(400).json({
         success: false,
@@ -155,11 +214,25 @@ const rescheduleAppointment = async (req, res) => {
     await appointment.save();
 
     // Emit real-time update
-    req.io.emit('appointmentRescheduled', {
-      appointmentId: id,
-      doctorId: appointment.doctorId,
-      patientId: appointment.patientId,
-    });
+    try {
+      const io = getIo();
+      io.to(appointment.doctorId.toString()).emit('appointmentRescheduled', {
+        appointmentId: id,
+        doctorId: appointment.doctorId,
+        patientId: appointment.patientId,
+        date,
+        time,
+      });
+      io.to(appointment.patientId.toString()).emit('appointmentRescheduled', {
+        appointmentId: id,
+        doctorId: appointment.doctorId,
+        patientId: appointment.patientId,
+        date,
+        time,
+      });
+    } catch (socketError) {
+      console.error('Socket.io error:', socketError);
+    }
 
     res.json({
       success: true,
@@ -205,11 +278,23 @@ const cancelAppointment = async (req, res) => {
     await appointment.save();
 
     // Emit real-time update
-    req.io.emit('appointmentCancelled', {
-      appointmentId: id,
-      doctorId: appointment.doctorId,
-      patientId: appointment.patientId,
-    });
+    try {
+      const io = getIo();
+      io.to(appointment.doctorId.toString()).emit('appointmentCancelled', {
+        appointmentId: id,
+        doctorId: appointment.doctorId,
+        patientId: appointment.patientId,
+        reason,
+      });
+      io.to(appointment.patientId.toString()).emit('appointmentCancelled', {
+        appointmentId: id,
+        doctorId: appointment.doctorId,
+        patientId: appointment.patientId,
+        reason,
+      });
+    } catch (socketError) {
+      console.error('Socket.io error:', socketError);
+    }
 
     res.json({
       success: true,
